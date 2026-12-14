@@ -20,7 +20,7 @@ ansible-galaxy role install darrenlavery91.nginx
 # or straight from GitHub (requirements.yml):
 #   roles:
 #     - name: nginx
-#       src: https://github.com/darrenlavery91/nginx_role.git
+#       src: https://github.com/darrenlavery91/nginx.git
 #       scm: git
 ansible-galaxy collection install ansible.windows     # only needed for Windows hosts
 ```
