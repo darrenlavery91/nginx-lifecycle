@@ -1,0 +1,61 @@
+---
+# Make sure nssm.exe exists. Only acts when nginx_win_nssm_exe is a full path that is missing
+# ('nssm' on its own means "already on PATH"). The zip is downloaded from nginx_win_nssm_url, or with
+# ignore_nssm_download=true it must already be on the host at nginx_win_nssm_zip.
+- name: Look for nssm.exe
+  ansible.windows.win_stat:
+    path: "{{ nginx_win_nssm_exe }}"
+  register: nginx_nssm_stat
+
+- name: Fetch and unpack NSSM
+  when:
+    - not nginx_nssm_stat.stat.exists
+    - '"\\" in nginx_win_nssm_exe'
+  block:
+    - name: Download the NSSM zip
+      ansible.windows.win_get_url:
+        url: "{{ nginx_win_nssm_url }}"
+        dest: "{{ nginx_win_nssm_zip_path }}"
+        force: false
+      register: nginx_nssm_dl
+      retries: 6       # nssm.cc is flaky (intermittent 503s)
+      delay: 10
+      until: nginx_nssm_dl is succeeded
+      when: not (nginx_win_skip_nssm_download | bool)
+
+    - name: Look for the manually provided NSSM zip (download skipped)
+      ansible.windows.win_stat:
+        path: "{{ nginx_win_nssm_zip_path }}"
+      register: nginx_manual_nssm_zip
+      when: nginx_win_skip_nssm_download | bool
+
+    - name: Require nssm.exe or the NSSM zip
+      ansible.builtin.assert:
+        that: nginx_manual_nssm_zip.stat.exists
+        fail_msg: >-
+          ignore_nssm_download is set but nssm.exe is not at {{ nginx_win_nssm_exe }} and there is no zip at
+          {{ nginx_win_nssm_zip_path }}. Download nssm-2.24.zip yourself and either copy the win64 nssm.exe to
+          {{ nginx_win_nssm_exe }} (or set -e nginx_win_nssm_exe=<path>), or copy the zip to
+          {{ nginx_win_nssm_zip_path }} (or set -e nginx_win_nssm_zip=<path on the host>).
+        quiet: true
+      when: nginx_win_skip_nssm_download | bool
+
+    - name: Put the right nssm.exe (32/64-bit) at the configured path
+      ansible.windows.win_powershell:
+        parameters:
+          Zip: "{{ nginx_win_nssm_zip_path }}"
+          Tmp: "{{ nginx_win_temp.rstrip('\\/') }}\\nssm-extract"
+          Dest: "{{ nginx_win_nssm_exe }}"
+        script: |
+          param($Zip, $Tmp, $Dest)
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -LiteralPath $Zip -DestinationPath $Tmp -Force
+          $arch = if ([Environment]::Is64BitOperatingSystem) { 'win64' } else { 'win32' }
+          $src = Get-ChildItem -LiteralPath $Tmp -Recurse -Filter nssm.exe |
+                 Where-Object { $_.FullName -like "*\$arch\*" } | Select-Object -First 1
+          if (-not $src) { throw "nssm.exe ($arch) not found in $Zip" }
+          New-Item -ItemType Directory -Force -Path (Split-Path $Dest) | Out-Null
+          Copy-Item -LiteralPath $src.FullName -Destination $Dest -Force
+          Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue
+          $Ansible.Changed = $true

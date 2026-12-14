@@ -1,0 +1,19 @@
+---
+# Zips <nginx_win_backup_src>\conf into nginx_win_backup_dir. Set nginx_win_backup_src before including.
+- name: Make sure the backup folder exists
+  ansible.windows.win_file:
+    path: "{{ nginx_win_backup_dir }}"
+    state: directory
+
+- name: Zip the conf folder
+  ansible.windows.win_powershell:
+    parameters:
+      Src: "{{ nginx_win_backup_src }}\\conf"
+      Dest: "{{ nginx_win_backup_dir.rstrip('\\/') }}\\nginx-conf-{{ ansible_facts['date_time'].iso8601_basic_short }}.zip"
+    script: |
+      param($Src, $Dest)
+      if (Test-Path $Src) {
+        Compress-Archive -Path $Src -DestinationPath $Dest -Force
+        $Ansible.Changed = $true
+        $Ansible.Result = $Dest
+      }

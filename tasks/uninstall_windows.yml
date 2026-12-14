@@ -1,0 +1,63 @@
+---
+- name: Check for the service
+  ansible.windows.win_service_info:
+    name: "{{ nginx_service_name }}"
+  register: nginx_svc
+
+- name: Nothing to do
+  ansible.builtin.debug:
+    msg: "No service named '{{ nginx_service_name }}' on this host."
+  when: not nginx_svc.exists
+
+- name: Uninstall nginx
+  when: nginx_svc.exists
+  block:
+    - name: Find the install folder
+      ansible.windows.win_reg_stat:
+        path: "{{ nginx_win_svc_key }}"
+        name: AppDirectory
+      register: nginx_reg_dir
+
+    - name: Remember the install folder
+      ansible.builtin.set_fact:
+        nginx_win_old_dir: "{{ nginx_reg_dir.value.rstrip('\\/') if nginx_reg_dir.exists else '' }}"
+
+    - name: Back up the conf folder
+      ansible.builtin.include_tasks: windows_backup.yml
+      vars:
+        nginx_win_backup_src: "{{ nginx_win_old_dir }}"
+      when: nginx_win_old_dir | length > 0
+
+    - name: Remove the service
+      when: not (nginx_dry_run | bool)
+      block:
+        - name: Stop the service
+          ansible.windows.win_service:
+            name: "{{ nginx_service_name }}"
+            state: stopped
+
+        - name: Delete the service
+          ansible.windows.win_command:
+            argv: [sc.exe, delete, "{{ nginx_service_name }}"]
+
+        - name: Delete the install folder
+          ansible.windows.win_file:
+            path: "{{ nginx_win_old_dir }}"
+            state: absent
+          register: nginx_rm
+          retries: 5
+          delay: 3
+          until: nginx_rm is not failed
+          when:
+            - nginx_uninstall_purge | bool
+            - nginx_win_old_dir | length > 0
+
+    - name: Dry run summary
+      ansible.builtin.debug:
+        msg:
+          - "DRY RUN: conf zipped to {{ nginx_win_backup_dir }}."
+          - "Would stop and delete service '{{ nginx_service_name }}'."
+          - >-
+            {{ ('Would also delete ' ~ nginx_win_old_dir) if nginx_uninstall_purge | bool
+               else 'Install folder would be kept (nginx_uninstall_purge=false).' }}
+      when: nginx_dry_run | bool

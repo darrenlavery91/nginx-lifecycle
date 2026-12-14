@@ -1,0 +1,12 @@
+# ansible-lint / ansible-galaxy cache
+.ansible/
+*.retry
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+# never commit lab credentials or vault passwords
+secrets
+*.vault_pass
+.vault_pass*

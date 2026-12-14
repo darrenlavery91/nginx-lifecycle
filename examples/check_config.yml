@@ -1,0 +1,71 @@
+---
+# Read-only: runs nginx -t against the live configuration and shows the installed version.
+# Changes nothing on the server.
+#   ansible-playbook -i inventory.ini check_config.yml
+- name: Check the nginx configuration
+  hosts: nginx
+  gather_facts: true
+
+  vars:
+    nginx_service_name: nginx
+
+  tasks:
+    - name: Linux - test the config
+      when: ansible_facts['os_family'] != 'Windows'
+      become: true
+      block:
+        - name: Run nginx -t
+          ansible.builtin.command: nginx -t
+          register: _nginx_test
+          changed_when: false
+          failed_when: false
+
+        - name: Run nginx -v
+          ansible.builtin.command: nginx -v
+          register: _nginx_ver
+          changed_when: false
+          failed_when: false
+
+    - name: Windows - test the config of the NSSM service's install folder
+      when: ansible_facts['os_family'] == 'Windows'
+      block:
+        - name: Find the install folder of the service
+          ansible.windows.win_reg_stat:
+            path: HKLM:\SYSTEM\CurrentControlSet\Services\{{ nginx_service_name }}\Parameters
+            name: AppDirectory
+          register: _nginx_dir
+
+        - name: Run nginx.exe -t -p <install dir>
+          ansible.windows.win_command:
+            argv: ["{{ _nginx_dir.value }}\\nginx.exe", -t, -p, "{{ _nginx_dir.value }}"]
+            chdir: "{{ _nginx_dir.value }}"
+          register: _nginx_win_test
+          changed_when: false
+          failed_when: false
+          when: _nginx_dir.exists
+
+        - name: Run nginx.exe -v
+          ansible.windows.win_command:
+            argv: ["{{ _nginx_dir.value }}\\nginx.exe", -v]
+          register: _nginx_win_ver
+          changed_when: false
+          failed_when: false
+          when: _nginx_dir.exists
+
+    # Skipped tasks still register their variable, so each platform registers its own names.
+    - name: Pick the results for this platform
+      ansible.builtin.set_fact:
+        _nginx_t: "{{ _nginx_win_test if ansible_facts['os_family'] == 'Windows' else _nginx_test }}"
+        _nginx_v: "{{ _nginx_win_ver if ansible_facts['os_family'] == 'Windows' else _nginx_ver }}"
+
+    - name: Result
+      ansible.builtin.debug:
+        msg:
+          - "{{ (_nginx_v.stderr | default('', true) | trim) or 'nginx is not installed (or the service is not NSSM-managed)' }}"
+          - "{{ _nginx_t.stderr | default('', true) | trim }}"
+
+    - name: Fail if the config does not validate
+      ansible.builtin.assert:
+        that: (_nginx_t.rc | default(1)) == 0
+        fail_msg: "nginx -t failed or nginx is not installed (see the Result task above)"
+        quiet: true

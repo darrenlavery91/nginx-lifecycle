@@ -1,0 +1,8 @@
+---
+# The role passes the strictest profile with no rule skips; keep it that way.
+profile: production
+exclude_paths:
+  - .ansible/
+# examples/ use "role: nginx"; when this repo is linted on its own the role is not on a roles path.
+mock_roles:
+  - nginx

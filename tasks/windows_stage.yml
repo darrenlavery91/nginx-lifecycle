@@ -1,0 +1,69 @@
+---
+# Get the nginx zip (download, or a manually provided one) and unpack it into its own versioned folder.
+# Safe to re-run: extraction is skipped when <nginx_win_new_dir>\nginx.exe already exists.
+- name: Download the nginx zip from nginx.org
+  ansible.windows.win_get_url:
+    url: "{{ nginx_win_download_url }}"
+    dest: "{{ nginx_win_zip }}"
+    force: false
+    checksum: "{{ nginx_win_download_checksum | default(omit, true) }}"
+    checksum_algorithm: sha256
+  register: nginx_zip_dl
+  retries: 3
+  delay: 10
+  until: nginx_zip_dl is succeeded
+  when: not (nginx_win_skip_nginx_download | bool)
+
+- name: Use a manually provided nginx zip or folder (download skipped)
+  when: nginx_win_skip_nginx_download | bool
+  block:
+    - name: Look for the manually provided zip
+      ansible.windows.win_stat:
+        path: "{{ nginx_win_zip }}"
+        get_checksum: "{{ nginx_win_download_checksum | length > 0 }}"
+        checksum_algorithm: sha256
+      register: nginx_manual_zip
+
+    - name: Look for an already extracted nginx.exe
+      ansible.windows.win_stat:
+        path: "{{ nginx_win_new_exe }}"
+      register: nginx_manual_exe
+
+    - name: Require the zip or the extracted folder
+      ansible.builtin.assert:
+        that: nginx_manual_zip.stat.exists or nginx_manual_exe.stat.exists
+        fail_msg: >-
+          ignore_nginx_download is set but neither {{ nginx_win_zip }} nor {{ nginx_win_new_exe }} exists.
+          Download nginx-{{ nginx_version }}.zip from nginx.org yourself and copy it to {{ nginx_win_zip }}
+          (or set -e nginx_win_nginx_zip=<path on the host>), or extract it so that {{ nginx_win_new_exe }} exists.
+        quiet: true
+
+    - name: Verify the manually provided zip against nginx_win_download_checksum
+      ansible.builtin.assert:
+        that: nginx_manual_zip.stat.checksum | lower == nginx_win_download_checksum | lower
+        fail_msg: >-
+          Checksum mismatch for {{ nginx_win_zip }}: expected {{ nginx_win_download_checksum }},
+          got {{ nginx_manual_zip.stat.checksum }}. Not extracting it.
+        quiet: true
+      when:
+        - nginx_manual_zip.stat.exists
+        - not nginx_manual_exe.stat.exists
+        - nginx_win_download_checksum | length > 0
+
+- name: Extract into {{ nginx_win_new_dir }}
+  ansible.windows.win_powershell:
+    creates: "{{ nginx_win_new_exe }}"
+    parameters:
+      Zip: "{{ nginx_win_zip }}"
+      Parent: "{{ nginx_win_parent_dir }}"
+    script: |
+      param($Zip, $Parent)
+      $ErrorActionPreference = 'Stop'
+      Expand-Archive -LiteralPath $Zip -DestinationPath $Parent -Force
+      $Ansible.Changed = $true
+
+- name: Confirm the extracted binary is there
+  ansible.windows.win_stat:
+    path: "{{ nginx_win_new_exe }}"
+  register: nginx_new_exe_stat
+  failed_when: not nginx_new_exe_stat.stat.exists

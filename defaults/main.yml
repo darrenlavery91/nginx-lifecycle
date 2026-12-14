@@ -1,0 +1,52 @@
+---
+# REQUIRED (no default on purpose): nginx_action = install | upgrade | uninstall
+#   ansible-playbook nginx.yml -e nginx_action=upgrade
+
+nginx_version: "1.30.9"
+
+# Prep only: download / stage / back up, but never switch the running service.
+# Either -e dry_run=true or -e nginx_dry_run=true works.
+nginx_dry_run: "{{ dry_run | default(false) | bool }}"
+
+# Service name: systemd unit on Linux, NSSM service name on Windows.
+nginx_service_name: nginx
+
+# ------------------------------------------------------------ Linux (Rocky/RHEL 9, Ubuntu)
+nginx_supported_el_majors: ["9"]
+nginx_setup_repo: true                 # add the official nginx.org STABLE repo
+nginx_linux_backup_dir: /var/backups   # /etc/nginx is copied here before upgrade/uninstall
+
+# Ubuntu only: allow replacing Ubuntu's own nginx packages (nginx-common/nginx-core, sites-enabled layout)
+# with nginx.org's package (conf.d layout). Off by default so it never happens by surprise.
+nginx_allow_distro_switch: false
+
+# uninstall
+nginx_confirm_uninstall: false         # must be true for a real (non dry-run) uninstall
+nginx_uninstall_purge: false           # also delete config, logs, cache and content
+nginx_uninstall_remove_repo: false     # Linux: also remove the nginx.org repo definition
+
+# ------------------------------------------------------------ Windows (nginx zip + NSSM service)
+nginx_win_parent: 'C:\'                # versioned folders live here: C:\nginx-1.30.9
+nginx_win_download_url: "https://nginx.org/download/nginx-{{ nginx_version }}.zip"
+nginx_win_download_checksum: ""        # optional sha256 of the zip; empty = not verified
+
+# Offline / manual mode for the nginx zip. When true nothing is downloaded: the role uses the zip you put at
+# nginx_win_nginx_zip (checked against nginx_win_download_checksum if set), or skips extraction entirely if
+# <nginx_win_parent>\nginx-<version>\nginx.exe already exists. Either -e ignore_nginx_download=true or
+# -e nginx_win_skip_nginx_download=true works.
+nginx_win_skip_nginx_download: "{{ ignore_nginx_download | default(false) | bool }}"
+nginx_win_nginx_zip: ""                # path ON THE WINDOWS HOST; empty = <nginx_win_temp>\nginx-<version>.zip
+nginx_win_copy_dirs: [conf, html]      # carried over from the old folder on upgrade (add certs/ssl if outside conf)
+nginx_win_backup_dir: 'C:\nginx-backups'
+nginx_win_temp: 'C:\Windows\Temp'
+
+# NSSM. If nssm.exe is not at this path (and it is a full path) it is downloaded from nginx_win_nssm_url.
+# Use 'nssm' if it is already on PATH. Point the URL at an internal mirror if nssm.cc is unreliable for you.
+nginx_win_nssm_exe: 'C:\nssm\nssm.exe'
+nginx_win_nssm_url: "https://nssm.cc/release/nssm-2.24.zip"
+
+# Offline / manual mode for NSSM. When true nothing is downloaded: nssm.exe must already be at
+# nginx_win_nssm_exe, or the NSSM release zip must be at nginx_win_nssm_zip (the right 32/64-bit exe is
+# extracted from it). Either -e ignore_nssm_download=true or -e nginx_win_skip_nssm_download=true works.
+nginx_win_skip_nssm_download: "{{ ignore_nssm_download | default(false) | bool }}"
+nginx_win_nssm_zip: ""                 # path ON THE WINDOWS HOST; empty = <nginx_win_temp>\nssm.zip

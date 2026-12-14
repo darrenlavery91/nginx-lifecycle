@@ -1,0 +1,26 @@
+---
+# Windows hosts that cannot reach nginx.org / nssm.cc (proxy, air gap, nssm.cc 503s).
+# 1) Download nginx-<version>.zip (nginx.org/en/download.html) and nssm-2.24.zip yourself.
+# 2) Copy both onto the Windows host, e.g. into C:\Installers\ (paths may contain spaces).
+# 3) ansible-playbook -i inventory.ini offline_install.yml --limit windows
+# Nothing is downloaded. If a file is missing the role stops before changing anything and says where it looked.
+# Instead of the nginx zip you can extract it yourself so C:\nginx-<version>\nginx.exe exists, and instead
+# of the NSSM zip you can put nssm.exe at nginx_win_nssm_exe.
+# Same switches work for upgrade.yml. On the command line always write =true:
+#   -e ignore_nginx_download=true -e ignore_nssm_download=true   (a bare -e ignore_nginx_download is ignored)
+- name: Install nginx on Windows from manually downloaded files
+  hosts: windows
+  gather_facts: true
+  serial: 1
+
+  vars:
+    nginx_action: install
+    nginx_version: "1.30.9"
+    ignore_nginx_download: true
+    ignore_nssm_download: true
+    nginx_win_nginx_zip: 'C:\Installers\nginx-1.30.9.zip'
+    nginx_win_nssm_zip: 'C:\Installers\nssm-2.24.zip'
+    # nginx_win_download_checksum: "<sha256>"   # the zip is checked against it before extraction
+
+  roles:
+    - role: nginx

@@ -1,0 +1,81 @@
+---
+- name: Inventory installed packages
+  ansible.builtin.package_facts:
+
+- name: Is there anything to uninstall?
+  ansible.builtin.set_fact:
+    nginx_installed: "{{ 'nginx' in ansible_facts.packages or 'nginx-common' in ansible_facts.packages }}"
+
+- name: Nothing to do
+  ansible.builtin.debug:
+    msg: "nginx is not installed on this host."
+  when: not nginx_installed | bool
+
+- name: Uninstall nginx
+  when: nginx_installed | bool
+  block:
+    - name: Back up /etc/nginx
+      ansible.builtin.include_tasks: backup_linux.yml
+
+    - name: Remove nginx
+      when: not (nginx_dry_run | bool)
+      block:
+        - name: Stop and disable the service
+          ansible.builtin.systemd:
+            name: "{{ nginx_service_name }}"
+            state: stopped
+            enabled: false
+          failed_when: false   # unit may already be gone or never started
+
+        - name: Remove the package (RHEL family)
+          ansible.builtin.dnf:
+            name: nginx
+            state: absent
+          when: nginx_platform == 'redhat'
+
+        - name: Remove the packages (Ubuntu; purge also drops packaged config)
+          ansible.builtin.apt:
+            name: [nginx, nginx-common, nginx-core]
+            state: absent
+            purge: "{{ nginx_uninstall_purge | bool }}"
+            autoremove: "{{ nginx_uninstall_purge | bool }}"
+          when: nginx_platform == 'debian'
+
+        - name: Purge config, logs, cache and content
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: [/etc/nginx, /var/log/nginx, /var/cache/nginx, /usr/share/nginx]
+          when: nginx_uninstall_purge | bool
+
+        - name: Remove the nginx.org repo (RHEL family)
+          ansible.builtin.yum_repository:
+            name: nginx-stable
+            state: absent
+          when: nginx_uninstall_remove_repo | bool and nginx_platform == 'redhat'
+
+        - name: Remove the nginx.org repo and apt pin (Ubuntu)
+          when: nginx_uninstall_remove_repo | bool and nginx_platform == 'debian'
+          block:
+            - name: Drop the repo definition
+              ansible.builtin.deb822_repository:
+                name: nginx
+                state: absent
+            - name: Drop the apt pin
+              ansible.builtin.file:
+                path: /etc/apt/preferences.d/99nginx
+                state: absent
+            - name: Refresh apt cache
+              ansible.builtin.apt:
+                update_cache: true
+
+    - name: Dry run summary
+      ansible.builtin.debug:
+        msg:
+          - "DRY RUN: /etc/nginx backed up to {{ nginx_linux_backup_dir }}."
+          - "Would stop the service and remove the nginx package(s)."
+          - >-
+            {{ 'Would also delete /etc/nginx, /var/log/nginx, /var/cache/nginx, /usr/share/nginx.'
+               if nginx_uninstall_purge | bool
+               else 'Config, logs and content would be kept (nginx_uninstall_purge=false).' }}
+      when: nginx_dry_run | bool

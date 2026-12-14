@@ -1,0 +1,20 @@
+---
+# 1) Dry run first:   ansible-playbook -i inventory.ini upgrade.yml -e dry_run=true
+#    (Linux: backs up /etc/nginx and downloads the package. Windows: stages C:\nginx-<new>, copies conf/html,
+#     zips the old conf and tests the config with the new binary. The running service is not touched.)
+# 2) Then for real:   ansible-playbook -i inventory.ini upgrade.yml
+# Windows rolls back automatically (NSSM pointed back at the old folder, service restarted) if the new
+# version fails to start or verify. The old C:\nginx-<old> folder is kept.
+# Re-running with the same version changes nothing (Linux only takes a fresh /etc/nginx backup).
+- name: Upgrade nginx
+  hosts: nginx
+  gather_facts: true
+  serial: 1
+
+  vars:
+    nginx_action: upgrade
+    nginx_version: "1.30.9"
+    # nginx_win_copy_dirs: [conf, html, ssl]   # Windows: folders carried over to the new install
+
+  roles:
+    - role: nginx

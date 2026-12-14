@@ -1,0 +1,22 @@
+---
+# 1) Dry run first:   ansible-playbook -i inventory.ini install.yml -e dry_run=true
+# 2) Then for real:   ansible-playbook -i inventory.ini install.yml
+# Refuses to touch a host that already has nginx (use upgrade.yml there).
+# Linux: nginx.org stable repo, exact package version, systemd service.
+# Windows: official zip unpacked to C:\nginx-<version>, NSSM service "nginx" with -p <install dir>.
+- name: Install nginx
+  hosts: nginx
+  gather_facts: true
+  serial: 1
+
+  vars:
+    nginx_action: install
+    nginx_version: "1.30.9"                  # quoted!
+    # Windows only:
+    # nginx_win_parent: 'D:\'                # -> D:\nginx-1.30.9
+    # nginx_win_nssm_exe: 'C:\nssm\nssm.exe'
+    # nginx_win_nssm_url: 'https://artifacts.example.com/nssm/nssm-2.24.zip'   # internal mirror
+    # nginx_win_download_checksum: "<sha256 of nginx-1.30.9.zip>"
+
+  roles:
+    - role: nginx

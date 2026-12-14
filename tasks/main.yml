@@ -1,0 +1,52 @@
+---
+- name: Validate nginx_action
+  ansible.builtin.assert:
+    that:
+      - nginx_action is defined
+      - nginx_action in ['install', 'upgrade', 'uninstall']
+    fail_msg: "Set nginx_action to install, upgrade or uninstall, e.g. -e nginx_action=upgrade"
+    quiet: true
+
+- name: Work out the platform
+  ansible.builtin.set_fact:
+    nginx_platform: >-
+      {{ 'windows' if ansible_facts['os_family'] == 'Windows'
+         else 'redhat' if ansible_facts['os_family'] == 'RedHat'
+         else 'debian' if ansible_facts['distribution'] == 'Ubuntu'
+         else 'unsupported' }}
+
+- name: Stop on an unsupported OS
+  ansible.builtin.assert:
+    that: nginx_platform != 'unsupported'
+    fail_msg: >-
+      Unsupported OS '{{ ansible_facts['distribution'] | default(ansible_facts['os_family']) }}'.
+      Supported: Rocky/RHEL (major {{ nginx_supported_el_majors | join('/') }}), Ubuntu, Windows.
+    quiet: true
+
+- name: Check the Enterprise Linux major version
+  ansible.builtin.assert:
+    that: ansible_facts['distribution_major_version'] in nginx_supported_el_majors
+    fail_msg: "EL {{ ansible_facts['distribution_major_version'] }} is not in nginx_supported_el_majors ({{ nginx_supported_el_majors }})."
+    quiet: true
+  when: nginx_platform == 'redhat'
+
+- name: Require explicit confirmation for a real uninstall
+  ansible.builtin.assert:
+    that: nginx_confirm_uninstall | bool
+    fail_msg: "Uninstall is destructive. Re-run with -e nginx_confirm_uninstall=true (or -e dry_run=true to preview)."
+    quiet: true
+  when:
+    - nginx_action == 'uninstall'
+    - not (nginx_dry_run | bool)
+
+- name: Announce
+  ansible.builtin.debug:
+    msg: >-
+      nginx {{ nginx_action }} ({{ nginx_version }}) on {{ nginx_platform }}
+      {{ '- DRY RUN: prep only, running service is not touched' if nginx_dry_run | bool else '' }}
+
+- name: Run the action
+  ansible.builtin.include_tasks:
+    file: "{{ nginx_action }}_{{ 'windows' if nginx_platform == 'windows' else 'linux' }}.yml"
+    apply:
+      become: "{{ nginx_platform != 'windows' }}"

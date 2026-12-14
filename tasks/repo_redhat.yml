@@ -1,0 +1,16 @@
+---
+- name: Add the nginx.org stable repo (module_hotfixes lets it win over the AppStream nginx module)
+  ansible.builtin.yum_repository:
+    name: nginx-stable
+    description: nginx stable repo
+    baseurl: "https://nginx.org/packages/rhel/{{ ansible_facts['distribution_major_version'] }}/$basearch/"
+    gpgcheck: true
+    gpgkey: https://nginx.org/keys/nginx_signing.key
+    module_hotfixes: true
+    enabled: true
+
+- name: Disable the AppStream nginx module stream (no-op if it is not enabled)
+  ansible.builtin.command: dnf -y module disable nginx
+  register: nginx_mod_disable
+  changed_when: "'Disabling' in nginx_mod_disable.stdout"
+  failed_when: nginx_mod_disable.rc != 0 and 'No matching' not in nginx_mod_disable.stderr

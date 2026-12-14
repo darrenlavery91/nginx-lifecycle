@@ -1,0 +1,71 @@
+---
+# Fresh install (no nginx service on the host yet). Included from install_windows.yml.
+- name: Download and unpack nginx
+  ansible.builtin.include_tasks: windows_stage.yml
+
+- name: Build the NSSM service and start it
+  when: not (nginx_dry_run | bool)
+  block:
+    - name: Make sure NSSM is available
+      ansible.builtin.include_tasks: windows_nssm.yml
+
+    - name: Create the service
+      ansible.windows.win_command:
+        argv: ["{{ nginx_win_nssm_exe }}", install, "{{ nginx_service_name }}", "{{ nginx_win_new_exe }}"]
+
+    - name: Configure the service
+      ansible.windows.win_command:
+        argv: ["{{ nginx_win_nssm_exe }}", set, "{{ nginx_service_name }}", "{{ item.key }}", "{{ item.value }}"]
+      loop:
+        - { key: AppDirectory, value: "{{ nginx_win_new_dir }}" }
+        - { key: AppParameters, value: '-p "{{ nginx_win_new_dir }}"' }
+        - { key: DisplayName, value: "{{ nginx_service_name }}" }
+        - { key: Description, value: "nginx web server (installed by Ansible)" }
+        - { key: Start, value: SERVICE_AUTO_START }
+        - { key: AppStdout, value: "{{ nginx_win_new_dir }}\\logs\\nssm-stdout.log" }
+        - { key: AppStderr, value: "{{ nginx_win_new_dir }}\\logs\\nssm-stderr.log" }
+        - { key: AppRotateFiles, value: "1" }
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Validate the default config
+      ansible.windows.win_command:
+        argv: ["{{ nginx_win_new_exe }}", -t, -p, "{{ nginx_win_new_dir }}"]
+        chdir: "{{ nginx_win_new_dir }}"
+
+    - name: Start the service
+      ansible.windows.win_service:
+        name: "{{ nginx_service_name }}"
+        state: started
+
+    - name: Verify the version
+      ansible.windows.win_command:
+        argv: ["{{ nginx_win_new_exe }}", -v]
+      register: nginx_win_ver
+      changed_when: false
+
+    - name: Assert the target version
+      ansible.builtin.assert:
+        that: "('nginx/' ~ nginx_version) in nginx_win_ver.stderr"
+        fail_msg: "Expected {{ nginx_version }}, got: {{ nginx_win_ver.stderr }}"
+        success_msg: "{{ nginx_win_ver.stderr }}"
+
+  rescue:
+    - name: Remove the half-built service
+      ansible.windows.win_command:
+        argv: ["{{ nginx_win_nssm_exe }}", remove, "{{ nginx_service_name }}", confirm]
+      failed_when: false
+
+    - name: Fail
+      ansible.builtin.fail:
+        msg: >-
+          Install failed at '{{ ansible_failed_task.name | default('unknown task') }}':
+          {{ ansible_failed_result.msg | default('see the task output above') }}
+          The NSSM service was removed. Files are in {{ nginx_win_new_dir }}.
+
+- name: Dry run summary
+  ansible.builtin.debug:
+    msg:
+      - "DRY RUN: nginx {{ nginx_version }} is unpacked in {{ nginx_win_new_dir }}."
+      - "No NSSM service was created or started."
+  when: nginx_dry_run | bool

@@ -1,0 +1,41 @@
+---
+- name: Inventory installed packages
+  ansible.builtin.package_facts:
+
+# rpm reports "1.28.3", apt reports "1.28.3-1~noble": compare the upstream part only.
+- name: Is the requested version already installed?
+  ansible.builtin.set_fact:
+    nginx_installed_version: "{{ ansible_facts.packages['nginx'][0].version | default('') if 'nginx' in ansible_facts.packages else '' }}"
+    nginx_already_installed: >-
+      {{ 'nginx' in ansible_facts.packages
+         and 'nginx-common' not in ansible_facts.packages
+         and (ansible_facts.packages['nginx'][0].version | regex_replace('-.*$', '')) == nginx_version }}
+
+# Never silently replace a different install: that is what nginx_action=upgrade is for.
+- name: Refuse to install over a different nginx
+  ansible.builtin.assert:
+    that:
+      - "'nginx-common' not in ansible_facts.packages"
+      - "'nginx' not in ansible_facts.packages or nginx_already_installed | bool"
+    fail_msg: >-
+      nginx {{ nginx_installed_version | default('(Ubuntu distribution packages)', true) }} is already installed here,
+      not {{ nginx_version }}. Use -e nginx_action=upgrade to move it to {{ nginx_version }}.
+    quiet: true
+
+- name: Already installed - make sure the service is enabled and running
+  when: nginx_already_installed | bool
+  block:
+    - name: Report
+      ansible.builtin.debug:
+        msg: "nginx {{ nginx_version }} is already installed - nothing to install."
+
+    - name: Enable and start the service if needed
+      ansible.builtin.systemd:
+        name: "{{ nginx_service_name }}"
+        state: started
+        enabled: true
+      when: not (nginx_dry_run | bool)
+
+- name: Fresh install
+  ansible.builtin.include_tasks: install_linux_fresh.yml
+  when: not nginx_already_installed | bool

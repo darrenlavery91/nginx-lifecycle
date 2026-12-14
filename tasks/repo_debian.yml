@@ -1,0 +1,31 @@
+---
+- name: Prerequisites for a deb822 repo definition
+  ansible.builtin.apt:
+    name: [python3-debian, ca-certificates]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Add the nginx.org stable repo
+  ansible.builtin.deb822_repository:
+    name: nginx
+    types: [deb]
+    uris: ["https://nginx.org/packages/ubuntu"]
+    suites: ["{{ ansible_facts['distribution_release'] }}"]
+    components: [nginx]
+    signed_by: https://nginx.org/keys/nginx_signing.key
+    state: present
+    enabled: true
+
+- name: Prefer nginx.org packages over Ubuntu's own
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/99nginx
+    mode: "0644"
+    content: |
+      Package: *
+      Pin: origin nginx.org
+      Pin-Priority: 900
+
+- name: Refresh apt cache
+  ansible.builtin.apt:
+    update_cache: true

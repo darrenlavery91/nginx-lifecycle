@@ -1,0 +1,35 @@
+---
+galaxy_info:
+  role_name: nginx
+  namespace: darrenlavery91
+  author: Darren Lavery
+  company: cloudandthings.io
+  description: >-
+    Install, upgrade/downgrade and uninstall nginx on Rocky/RHEL 9, Ubuntu LTS and Windows Server
+    (official zip + NSSM service), with dry runs, backups, automatic rollback on Windows and an offline mode.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: EL
+      versions:
+        - "9"
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+    - name: Windows
+      versions:
+        - "2019"
+        - "2022"
+        - "2025"
+  galaxy_tags:
+    - nginx
+    - webserver
+    - windows
+    - linux
+    - nssm
+    - install
+    - upgrade
+    - rollback
+    - uninstall
+dependencies: []

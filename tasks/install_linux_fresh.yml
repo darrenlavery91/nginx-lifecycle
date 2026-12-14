@@ -1,0 +1,72 @@
+---
+# Fresh install (no nginx package on the host yet). Included from install_linux.yml.
+- name: Configure the nginx.org repo
+  ansible.builtin.include_tasks: "repo_{{ nginx_platform }}.yml"
+  when: nginx_setup_repo | bool
+
+- name: Download the package (RHEL family) - prep, nothing installed
+  ansible.builtin.dnf:
+    name: "{{ nginx_linux_pkg_spec }}"
+    state: present
+    download_only: true
+    update_cache: true
+  when: nginx_platform == 'redhat'
+
+- name: Download the package (Ubuntu) - prep, nothing installed  # noqa command-instead-of-module (apt module has no download-only)
+  ansible.builtin.command: "apt-get install --download-only -y {{ nginx_linux_pkg_spec | quote }}"
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: nginx_apt_dl
+  changed_when: "'Get:' in nginx_apt_dl.stdout"
+  when: nginx_platform == 'debian'
+
+- name: Install and start nginx
+  when: not (nginx_dry_run | bool)
+  block:
+    - name: Install (RHEL family)
+      ansible.builtin.dnf:
+        name: "{{ nginx_linux_pkg_spec }}"
+        state: present
+      when: nginx_platform == 'redhat'
+
+    - name: Install (Ubuntu)
+      ansible.builtin.apt:
+        name: "{{ nginx_linux_pkg_spec }}"
+        state: present
+      when: nginx_platform == 'debian'
+
+    - name: Validate the default config
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    # nginx -t writes /run/nginx.pid. Created here (unconfined context) it gets the wrong SELinux label
+    # (var_run_t) and the systemd-started nginx (httpd_t) cannot open it, so the first start fails.
+    # nginx has never run at this point, so the file is stale - remove it and let the service create it.
+    - name: Remove the pid file left by nginx -t
+      ansible.builtin.file:
+        path: /run/nginx.pid
+        state: absent
+
+    - name: Enable and start the service
+      ansible.builtin.systemd:
+        name: "{{ nginx_service_name }}"
+        state: started
+        enabled: true
+
+    - name: Verify the version
+      ansible.builtin.command: nginx -v
+      register: nginx_after
+      changed_when: false
+
+    - name: Assert the target version is running
+      ansible.builtin.assert:
+        that: "('nginx/' ~ nginx_version) in nginx_after.stderr"
+        fail_msg: "Expected nginx {{ nginx_version }}, got: {{ nginx_after.stderr }}"
+        success_msg: "{{ nginx_after.stderr }}"
+
+- name: Dry run summary
+  ansible.builtin.debug:
+    msg:
+      - "DRY RUN: repo configured and {{ nginx_linux_pkg_spec }} downloaded to the package cache."
+      - "Nothing installed, no service created or started."
+  when: nginx_dry_run | bool

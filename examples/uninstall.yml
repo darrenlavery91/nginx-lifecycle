@@ -1,0 +1,20 @@
+---
+# Preview:              ansible-playbook -i inventory.ini uninstall.yml -e dry_run=true
+# Keep config/content:  ansible-playbook -i inventory.ini uninstall.yml
+# Remove everything:    ansible-playbook -i inventory.ini uninstall.yml -e nginx_uninstall_purge=true
+# The config is always backed up first (Linux: /var/backups/nginx-conf-<time>/, Windows: C:\nginx-backups\*.zip).
+# Linux note: rpm removes unmodified config files and renames edited ones to *.rpmsave even without purge;
+# the backup is the complete copy.
+- name: Uninstall nginx
+  hosts: nginx
+  gather_facts: true
+  serial: 1
+
+  vars:
+    nginx_action: uninstall
+    nginx_confirm_uninstall: true            # required for a real (non dry-run) uninstall
+    nginx_uninstall_purge: false
+    # nginx_uninstall_remove_repo: true      # Linux: also drop the nginx.org repo definition
+
+  roles:
+    - role: nginx

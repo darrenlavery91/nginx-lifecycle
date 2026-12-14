@@ -1,0 +1,100 @@
+---
+- name: Inventory installed packages
+  ansible.builtin.package_facts:
+
+- name: Require an existing install
+  ansible.builtin.assert:
+    that: "'nginx' in ansible_facts.packages"
+    fail_msg: "nginx is not installed on this host. Use -e nginx_action=install."
+    quiet: true
+
+- name: Ubuntu's own nginx packages are installed - confirm the switch to nginx.org
+  ansible.builtin.assert:
+    that: nginx_allow_distro_switch | bool
+    fail_msg: >-
+      This host runs Ubuntu's own nginx packages (nginx-common is installed). nginx.org's package uses a
+      different layout (conf.d instead of sites-enabled) and replaces them. Test on a non-production VM, then
+      re-run with -e nginx_allow_distro_switch=true.
+    quiet: true
+  when:
+    - nginx_platform == 'debian'
+    - "'nginx-common' in ansible_facts.packages"
+
+- name: Current version
+  ansible.builtin.command: nginx -v
+  register: nginx_before
+  changed_when: false
+
+- name: Configure the nginx.org repo
+  ansible.builtin.include_tasks: "repo_{{ nginx_platform }}.yml"
+  when: nginx_setup_repo | bool
+
+- name: Back up /etc/nginx
+  ansible.builtin.include_tasks: backup_linux.yml
+
+- name: Download the package (RHEL family) - prep, nothing installed
+  ansible.builtin.dnf:
+    name: "{{ nginx_linux_pkg_spec }}"
+    state: present
+    allow_downgrade: true
+    download_only: true
+    update_cache: true
+  when: nginx_platform == 'redhat'
+
+- name: Download the package (Ubuntu) - prep, nothing installed  # noqa command-instead-of-module (apt module has no download-only)
+  ansible.builtin.command: "apt-get install --download-only -y {{ nginx_linux_pkg_spec | quote }}"
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: nginx_apt_dl
+  changed_when: "'Get:' in nginx_apt_dl.stdout"
+  when: nginx_platform == 'debian'
+
+- name: Cut over to the new version
+  when: not (nginx_dry_run | bool)
+  block:
+    # state=present + allow_downgrade moves to the exact pinned version in either direction.
+    - name: Upgrade or downgrade (RHEL family)
+      ansible.builtin.dnf:
+        name: "{{ nginx_linux_pkg_spec }}"
+        state: present
+        allow_downgrade: true
+      register: nginx_pkg_dnf
+      when: nginx_platform == 'redhat'
+
+    - name: Upgrade or downgrade (Ubuntu)
+      ansible.builtin.apt:
+        name: "{{ nginx_linux_pkg_spec }}"
+        state: present
+        allow_downgrade: true
+      register: nginx_pkg_apt
+      when: nginx_platform == 'debian'
+
+    - name: Validate the config with the new binary
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Restart nginx onto the new binary
+      ansible.builtin.systemd:
+        name: "{{ nginx_service_name }}"
+        state: restarted
+        enabled: true
+      when: nginx_pkg_dnf is changed or nginx_pkg_apt is changed
+
+    - name: Verify the version
+      ansible.builtin.command: nginx -v
+      register: nginx_after
+      changed_when: false
+
+    - name: Assert the target version is running
+      ansible.builtin.assert:
+        that: "('nginx/' ~ nginx_version) in nginx_after.stderr"
+        fail_msg: "Expected nginx {{ nginx_version }}, got: {{ nginx_after.stderr }}. Config backup is in {{ nginx_linux_backup_dir }}."
+        success_msg: "{{ nginx_before.stderr }}  ->  {{ nginx_after.stderr }}"
+
+- name: Dry run summary
+  ansible.builtin.debug:
+    msg:
+      - "DRY RUN: repo configured, /etc/nginx backed up to {{ nginx_linux_backup_dir }}, {{ nginx_linux_pkg_spec }} downloaded."
+      - "Still running {{ nginx_before.stderr }} - nothing installed, no restart."
+      - "Re-run without dry_run to install and restart."
+  when: nginx_dry_run | bool

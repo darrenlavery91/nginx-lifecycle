@@ -1,0 +1,157 @@
+---
+- name: Read the NSSM service settings from the registry
+  ansible.windows.win_reg_stat:
+    path: "{{ nginx_win_svc_key }}"
+    name: "{{ item }}"
+  loop: [Application, AppDirectory, AppParameters]
+  register: nginx_reg
+
+- name: Require an NSSM-managed service
+  ansible.builtin.assert:
+    that:
+      - nginx_reg.results[0].exists
+      - nginx_reg.results[1].exists
+    fail_msg: "No NSSM service named '{{ nginx_service_name }}' on this host. Use -e nginx_action=install."
+    quiet: true
+
+- name: Work out the old and new locations
+  ansible.builtin.set_fact:
+    nginx_win_old_exe: "{{ nginx_reg.results[0].value }}"
+    nginx_win_old_dir: "{{ nginx_reg.results[1].value.rstrip('\\/') }}"
+    nginx_win_old_params: "{{ nginx_reg.results[2].value | default('') }}"
+
+- name: Already running from the target folder
+  ansible.builtin.debug:
+    msg: "'{{ nginx_service_name }}' already runs from {{ nginx_win_new_dir }} - nothing to do."
+  when: nginx_win_old_dir | lower == nginx_win_new_dir | lower
+
+- name: Upgrade
+  when: nginx_win_old_dir | lower != nginx_win_new_dir | lower
+  block:
+    - name: Make sure NSSM is available
+      ansible.builtin.include_tasks: windows_nssm.yml
+
+    - name: Download and unpack the new version
+      ansible.builtin.include_tasks: windows_stage.yml
+
+    - name: Copy config and content from the old install
+      ansible.windows.win_powershell:
+        parameters:
+          Old: "{{ nginx_win_old_dir }}"
+          New: "{{ nginx_win_new_dir }}"
+          Dirs: "{{ nginx_win_copy_dirs }}"
+        script: |
+          param($Old, $New, $Dirs)
+          foreach ($d in $Dirs) {
+            if (Test-Path "$Old\$d") {
+              New-Item -ItemType Directory -Force -Path "$New\$d" | Out-Null
+              Copy-Item -Path "$Old\$d\*" -Destination "$New\$d" -Recurse -Force
+            }
+          }
+          $Ansible.Changed = $true
+
+    - name: Look for config lines that still mention the old folder
+      ansible.windows.win_powershell:
+        parameters:
+          New: "{{ nginx_win_new_dir }}"
+          OldLeaf: "{{ nginx_win_old_dir | win_basename }}"
+        script: |
+          param($New, $OldLeaf)
+          $hits = Get-ChildItem "$New\conf" -Recurse -File | Select-String -SimpleMatch $OldLeaf
+          if ($hits) { $Ansible.Result = @($hits | ForEach-Object { "$($_.Path):$($_.LineNumber)" }) }
+      register: nginx_stale
+
+    - name: Show stale paths
+      ansible.builtin.debug:
+        msg: "These config lines still reference the old folder - fix them: {{ nginx_stale.output }}"
+      when: nginx_stale.output | length > 0
+
+    - name: Back up the old conf folder
+      ansible.builtin.include_tasks: windows_backup.yml
+      vars:
+        nginx_win_backup_src: "{{ nginx_win_old_dir }}"
+
+    - name: Validate the config with the NEW binary before touching the service
+      ansible.windows.win_command:
+        argv: ["{{ nginx_win_new_exe }}", -t, -p, "{{ nginx_win_new_dir }}"]
+        chdir: "{{ nginx_win_new_dir }}"
+
+    - name: Switch the service (rolls back on failure)
+      when: not (nginx_dry_run | bool)
+      block:
+        - name: Stop the service
+          ansible.windows.win_service:
+            name: "{{ nginx_service_name }}"
+            state: stopped
+
+        - name: Point NSSM at the new exe and folder
+          ansible.windows.win_command:
+            argv: ["{{ nginx_win_nssm_exe }}", set, "{{ nginx_service_name }}", "{{ item.key }}", "{{ item.value }}"]
+          loop:
+            - { key: Application, value: "{{ nginx_win_new_exe }}" }
+            - { key: AppDirectory, value: "{{ nginx_win_new_dir }}" }
+          loop_control:
+            label: "{{ item.key }}"
+
+        - name: Update the -p prefix in AppParameters (only if one is set)
+          ansible.windows.win_command:
+            argv: ["{{ nginx_win_nssm_exe }}", set, "{{ nginx_service_name }}", AppParameters,
+                   "{{ nginx_win_old_params | replace(nginx_win_old_dir, nginx_win_new_dir) }}"]
+          when: nginx_win_old_params | length > 0
+
+        - name: Start the service
+          ansible.windows.win_service:
+            name: "{{ nginx_service_name }}"
+            state: started
+
+        - name: Verify the version
+          ansible.windows.win_command:
+            argv: ["{{ nginx_win_new_exe }}", -v]
+          register: nginx_win_ver
+          changed_when: false
+
+        - name: Assert the target version and a running service
+          ansible.builtin.assert:
+            that: "('nginx/' ~ nginx_version) in nginx_win_ver.stderr"
+            fail_msg: "Expected {{ nginx_version }}, got: {{ nginx_win_ver.stderr }}"
+            success_msg: "{{ nginx_win_ver.stderr }}"
+
+        - name: Check the service is running
+          ansible.windows.win_service_info:
+            name: "{{ nginx_service_name }}"
+          register: nginx_svc_after
+          failed_when: nginx_svc_after.services[0].state != 'started'
+
+      rescue:
+        - name: ROLLBACK - point NSSM back at the old install
+          ansible.windows.win_command:
+            argv: ["{{ nginx_win_nssm_exe }}", set, "{{ nginx_service_name }}", "{{ item.key }}", "{{ item.value }}"]
+          loop:
+            - { key: Application, value: "{{ nginx_win_old_exe }}" }
+            - { key: AppDirectory, value: "{{ nginx_win_old_dir }}" }
+          loop_control:
+            label: "{{ item.key }}"
+
+        - name: ROLLBACK - restore AppParameters (only if one was set)
+          ansible.windows.win_command:
+            argv: ["{{ nginx_win_nssm_exe }}", set, "{{ nginx_service_name }}", AppParameters, "{{ nginx_win_old_params }}"]
+          when: nginx_win_old_params | length > 0
+
+        - name: ROLLBACK - restart the service so it runs the old binary
+          ansible.windows.win_service:
+            name: "{{ nginx_service_name }}"
+            state: restarted
+
+        - name: Fail loudly
+          ansible.builtin.fail:
+            msg: "Upgrade failed and was rolled back to {{ nginx_win_old_dir }}. Check the nginx error log."
+
+    - name: Dry run summary
+      ansible.builtin.debug:
+        msg:
+          - >-
+            DRY RUN: nginx {{ nginx_version }} staged in {{ nginx_win_new_dir }},
+            config copied from {{ nginx_win_old_dir }}, conf zipped to {{ nginx_win_backup_dir }}.
+          - "Service '{{ nginx_service_name }}' still runs {{ nginx_win_old_exe }} - NSSM not changed, no restart."
+          - "Re-run without dry_run to switch over (conf/html are re-copied at that point)."
+      when: nginx_dry_run | bool

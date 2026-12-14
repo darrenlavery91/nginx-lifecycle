@@ -1,0 +1,23 @@
+---
+# Derived values - not meant to be overridden.
+
+# Linux: exact package spec for the target version
+nginx_linux_pkg_spec: >-
+  {{ ('nginx-' ~ nginx_version) if nginx_platform == 'redhat'
+     else ('nginx=' ~ nginx_version ~ '-1~' ~ ansible_facts['distribution_release']) }}
+
+# Windows paths (folded scalars keep backslashes literal)
+nginx_win_parent_dir: >-
+  {{ nginx_win_parent.rstrip('\\/') }}\
+nginx_win_new_dir: >-
+  {{ nginx_win_parent_dir }}nginx-{{ nginx_version }}
+nginx_win_new_exe: >-
+  {{ nginx_win_new_dir }}\nginx.exe
+nginx_win_zip: >-
+  {% if nginx_win_nginx_zip | length > 0 %}{{ nginx_win_nginx_zip }}{% else
+  %}{{ nginx_win_temp.rstrip('\\/') }}\nginx-{{ nginx_version }}.zip{% endif %}
+nginx_win_nssm_zip_path: >-
+  {% if nginx_win_nssm_zip | length > 0 %}{{ nginx_win_nssm_zip }}{% else
+  %}{{ nginx_win_temp.rstrip('\\/') }}\nssm.zip{% endif %}
+nginx_win_svc_key: >-
+  HKLM:\SYSTEM\CurrentControlSet\Services\{{ nginx_service_name }}\Parameters

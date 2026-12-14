@@ -1,0 +1,13 @@
+---
+- name: Make sure the backup folder exists
+  ansible.builtin.file:
+    path: "{{ nginx_linux_backup_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Back up /etc/nginx
+  ansible.builtin.copy:
+    remote_src: true
+    src: /etc/nginx/
+    dest: "{{ nginx_linux_backup_dir }}/nginx-conf-{{ ansible_facts['date_time'].iso8601_basic_short }}/"
+    mode: preserve

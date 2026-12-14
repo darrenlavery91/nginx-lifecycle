@@ -1,0 +1,19 @@
+---
+# Move to an OLDER version - same code path as an upgrade, just a lower nginx_version.
+#   ansible-playbook -i inventory.ini downgrade.yml -e nginx_version=1.28.3
+# Linux:   installs the exact older package (dnf/apt allow_downgrade) after backing up /etc/nginx.
+# Windows: switches the NSSM service to C:\nginx-<older> (re-used if it is still there from before the
+#          upgrade, otherwise downloaded), copying the current conf/html into it first.
+# Check that your config does not use directives newer than the target version: the role runs nginx -t with
+# the older binary before it switches, and stops if the config does not validate.
+- name: Downgrade nginx
+  hosts: nginx
+  gather_facts: true
+  serial: 1
+
+  vars:
+    nginx_action: upgrade
+    nginx_version: "1.28.3"
+
+  roles:
+    - role: nginx

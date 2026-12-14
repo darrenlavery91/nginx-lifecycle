@@ -1,0 +1,45 @@
+---
+- name: Check for an existing service
+  ansible.windows.win_service_info:
+    name: "{{ nginx_service_name }}"
+  register: nginx_svc
+
+- name: Read the existing service's nginx.exe path
+  ansible.windows.win_reg_stat:
+    path: "{{ nginx_win_svc_key }}"
+    name: Application
+  register: nginx_existing_app
+  when: nginx_svc.exists
+
+- name: Is the requested version already installed?
+  ansible.builtin.set_fact:
+    nginx_already_installed: >-
+      {{ nginx_svc.exists and nginx_existing_app.exists | default(false)
+         and (nginx_existing_app.value | default('') | lower) == (nginx_win_new_exe | lower) }}
+
+# Never silently replace a different install: that is what nginx_action=upgrade is for.
+- name: Refuse to install over a different nginx
+  ansible.builtin.assert:
+    that: not nginx_svc.exists or nginx_already_installed | bool
+    fail_msg: >-
+      A service named '{{ nginx_service_name }}' already exists
+      ({{ nginx_existing_app.value | default('not an NSSM nginx service') }}), not {{ nginx_win_new_exe }}.
+      Use -e nginx_action=upgrade to move it to {{ nginx_version }}.
+    quiet: true
+
+- name: Already installed - make sure the service is running
+  when: nginx_already_installed | bool
+  block:
+    - name: Report
+      ansible.builtin.debug:
+        msg: "nginx {{ nginx_version }} is already installed as service '{{ nginx_service_name }}' ({{ nginx_win_new_exe }}) - nothing to install."
+
+    - name: Start the service if it is stopped
+      ansible.windows.win_service:
+        name: "{{ nginx_service_name }}"
+        state: started
+      when: not (nginx_dry_run | bool)
+
+- name: Fresh install
+  ansible.builtin.include_tasks: install_windows_fresh.yml
+  when: not nginx_already_installed | bool
